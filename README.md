@@ -5,13 +5,25 @@ written in Rust with [nih-plug](https://github.com/robbert-vdh/nih-plug) and egu
 
 <img src="docs/screenshots/plugin-analyzer.png" alt="The analyzer showing a bass-heavy spectrum, with input meters and stereo width" width="720">
 
-- A filled spectrum curve from 20 Hz to 20 kHz on a log scale, or a scrolling sonogram.
+- A filled spectrum curve from 20 Hz to 20 kHz on a log scale, or a sonogram that scrolls
+  right to left with frequency up the side.
+- **Resolution** of Normal, High or Max (FFTs two and four times larger) to separate low notes,
+  at the cost of CPU and timing detail.
+- In the sonogram: **Time** from 2 to 60 seconds across the window, a **Scale** that sweeps
+  from linear through log to stretched lows, with a **piano keyboard** at full right for
+  reading notes and harmonics, and **Natural** weighting that tilts the colours 3 dB per octave
+  so pink noise looks even.
+- A display **Gain** of ±24 dB, shared by both views.
+
+<img src="docs/screenshots/plugin-sonogram-piano.png" alt="The sonogram on its piano scale, showing a sequence of notes and their harmonics against a keyboard" width="720">
+
 - **Averaging** from 0 to 5000 ms, to follow transients or read the long-term balance.
 - **Smoothing** from off to a full octave.
 - **Slope** of up to ±6 dB per octave around 1 kHz (4.5 dB makes pink noise look flat), and an
   adjustable **range** for the bottom of the scale.
 - Analyze mid (L+R), side (L−R), left or right.
-- Peak hold, pause and a readout of the frequency, nearest note and level under the mouse.
+- Peak hold, pause (or middle-click the graph) and a readout under the mouse of the frequency,
+  nearest note and level, plus how long ago in the sonogram.
 - Peak meters for both channels with the highest level so far, and a stereo width meter from
   mono through 100% (unrelated channels) to inverted.
 - Drag the corner to resize the window. Drag a knob up or down to turn it, hold Shift for fine
@@ -21,7 +33,8 @@ written in Rust with [nih-plug](https://github.com/robbert-vdh/nih-plug) and egu
 ## How it works
 
 `src/spectrum.rs` keeps the last ~170 ms of audio (8192 samples at 48 kHz) and takes a
-Hann-windowed FFT of it 60 times a second, scaled so a full-scale sine reads 0 dB. It averages
+Hann-windowed FFT of it 60 times a second (two or four times as much audio at the higher
+resolutions), scaled so a full-scale sine reads 0 dB. It averages
 each spectrum into the previous ones with the Averaging time. `src/display.rs` maps the
 spectrum onto the screen: log frequency, fractional-octave smoothing and slope.
 `src/editor.rs` draws the graph, sonogram, knobs and meters. Measuring only happens while the

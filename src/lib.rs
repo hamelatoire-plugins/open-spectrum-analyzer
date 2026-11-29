@@ -1,5 +1,5 @@
-use nih_plug::prelude::*;
-use nih_plug_egui::EguiState;
+use nice_plug::prelude::*;
+use nice_plug_egui::EguiEditorState;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,10 +15,12 @@ const CORRELATION_SECONDS: f32 = 0.3;
 /// The latest spectrum, copied out of the audio thread for the editor.
 #[derive(Default)]
 pub struct SpectrumFrame {
-    /// Power per bin of the latest frame, where 1.0 is a full-scale sine.
+    /// Power per bin of the latest frame, where 1.0 is a full-scale sine. Sized for the largest
+    /// FFT, so changing the resolution never allocates; only `..bins` is in use.
     pub raw: Vec<f32>,
     /// `raw` averaged over the averaging time.
     pub averaged: Vec<f32>,
+    pub bins: usize,
     pub bin_hz: f32,
     /// Counts up with each new frame, so the editor knows when one arrives.
     pub generation: u64,
@@ -61,11 +63,25 @@ pub enum View {
     Sonogram,
 }
 
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    #[id = "normal"]
+    #[name = "Normal"]
+    Normal,
+    #[id = "high"]
+    #[name = "High"]
+    High,
+    #[id = "max"]
+    #[name = "Max"]
+    Max,
+}
+
 pub struct SpectrumPlugin {
     params: Arc<AnalyzerParams>,
     shared: Arc<Shared>,
+    editor_state: Arc<EguiEditorState>,
 
-    /// Created in `initialize()`, once the sample rate is known.
+    /// Created in `activate()`, once the sample rate is known.
     analyzer: Option<SpectrumAnalyzer>,
     /// Running means of L², R² and L·R for the correlation.
     stereo: [f32; 3],
@@ -75,9 +91,6 @@ pub struct SpectrumPlugin {
 
 #[derive(Params)]
 pub struct AnalyzerParams {
-    #[persist = "editor-state"]
-    editor_state: Arc<EguiState>,
-
     /// The averaging time constant in milliseconds.
     #[id = "averaging"]
     pub averaging: FloatParam,
@@ -100,6 +113,27 @@ pub struct AnalyzerParams {
     #[id = "view"]
     pub view: EnumParam<View>,
 
+    /// The FFT size: larger ones resolve low notes better but blur fast changes and cost CPU.
+    #[id = "resolution"]
+    pub resolution: EnumParam<Resolution>,
+
+    /// Added to every level on the display, in dB.
+    #[id = "gain"]
+    pub gain: FloatParam,
+
+    /// How many seconds of history the sonogram shows across its width.
+    #[id = "sono_span"]
+    pub sonogram_span: FloatParam,
+
+    /// The sonogram's frequency scale, from linear (0) through log (0.5) to stretched lows, and
+    /// a piano keyboard at 1.
+    #[id = "sono_scale"]
+    pub sonogram_scale: FloatParam,
+
+    /// Tilts the sonogram by 3 dB per octave so pink noise, rather than white, looks even.
+    #[id = "natural"]
+    pub natural: BoolParam,
+
     #[id = "fill"]
     pub fill: BoolParam,
 
@@ -116,10 +150,21 @@ fn format_octaves(octaves: f32) -> String {
     }
 }
 
+fn format_scale(scale: f32) -> String {
+    if scale >= display::PIANO_SCALE {
+        "Piano".to_owned()
+    } else if (scale - 0.5).abs() < 0.01 {
+        "Log".to_owned()
+    } else if scale < 0.5 {
+        format!("Highs {:.0}%", (0.5 - scale) * 200.0)
+    } else {
+        format!("Lows {:.0}%", (scale - 0.5) * 200.0)
+    }
+}
+
 impl Default for AnalyzerParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(980, 460),
             averaging: FloatParam::new(
                 "Averaging",
                 400.0,
@@ -156,6 +201,25 @@ impl Default for AnalyzerParams {
             .with_unit(" dB"),
             channel: EnumParam::new("Channel", Channel::Mid),
             view: EnumParam::new("View", View::Spectrum),
+            resolution: EnumParam::new("Resolution", Resolution::Normal),
+            gain: FloatParam::new("Display Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 })
+                .with_step_size(0.5)
+                .with_unit(" dB"),
+            sonogram_span: FloatParam::new(
+                "Sonogram Time",
+                10.0,
+                FloatRange::Skewed {
+                    min: 2.0,
+                    max: 60.0,
+                    factor: FloatRange::skew_factor(-1.5),
+                },
+            )
+            .with_step_size(0.1)
+            .with_unit(" s"),
+            sonogram_scale: FloatParam::new("Sonogram Scale", 0.5, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_step_size(0.01)
+                .with_value_to_string(Arc::new(format_scale)),
+            natural: BoolParam::new("Natural Weighting", true),
             fill: BoolParam::new("Fill", true),
             hold: BoolParam::new("Peak Hold", false),
         }
@@ -172,6 +236,7 @@ impl Default for SpectrumPlugin {
                 correlation: AtomicF32::new(1.0),
                 generation: AtomicU64::new(0),
             }),
+            editor_state: editor::default_state(),
             analyzer: None,
             stereo: [0.0; 3],
             stereo_keep: 0.0,
@@ -201,9 +266,11 @@ impl SpectrumPlugin {
 
         // Never wait for the editor here: it's fine to skip a frame.
         if let Ok(mut frame) = self.shared.spectrum.try_lock() {
-            if frame.raw.len() == analyzer.bins() {
-                frame.raw.copy_from_slice(analyzer.raw());
-                frame.averaged.copy_from_slice(analyzer.averaged());
+            let bins = analyzer.bins();
+            if frame.raw.len() >= bins {
+                frame.raw[..bins].copy_from_slice(analyzer.raw());
+                frame.averaged[..bins].copy_from_slice(analyzer.averaged());
+                frame.bins = bins;
                 frame.bin_hz = analyzer.bin_hz();
                 frame.generation = self.shared.generation.fetch_add(1, Ordering::Relaxed) + 1;
             }
@@ -231,6 +298,7 @@ impl Plugin for SpectrumPlugin {
         },
     ];
 
+    type Editor = editor::Editor;
     type SysExMessage = ();
     type BackgroundTask = ();
 
@@ -238,22 +306,24 @@ impl Plugin for SpectrumPlugin {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        editor::create(self.params.clone(), self.shared.clone())
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        editor::create(self.editor_state.clone(), self.params.clone(), self.shared.clone())
     }
 
-    fn initialize(
+    fn activate(
         &mut self,
         _audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
-        _context: &mut impl InitContext<Self>,
+        _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         let sample_rate = buffer_config.sample_rate;
-        let analyzer = SpectrumAnalyzer::new(sample_rate);
+        let mut analyzer = SpectrumAnalyzer::new(sample_rate);
+        analyzer.set_resolution(self.params.resolution.value().to_index());
         {
             let mut frame = self.shared.spectrum.lock().unwrap_or_else(|e| e.into_inner());
-            frame.raw = analyzer.raw().to_vec();
-            frame.averaged = analyzer.averaged().to_vec();
+            frame.raw = vec![spectrum::POWER_FLOOR; analyzer.max_bins()];
+            frame.averaged = frame.raw.clone();
+            frame.bins = analyzer.bins();
             frame.bin_hz = analyzer.bin_hz();
         }
         self.analyzer = Some(analyzer);
@@ -276,12 +346,16 @@ impl Plugin for SpectrumPlugin {
         _context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         // Measuring only matters while someone can see the result.
-        if !self.params.editor_state.is_open() {
+        if !self.editor_state.is_open() {
             return ProcessStatus::Normal;
         }
         let channel = self.params.channel.value();
         let averaging = self.params.averaging.value() / 1000.0;
         let keep = self.stereo_keep;
+        let resolution = self.params.resolution.value().to_index();
+        if let Some(analyzer) = self.analyzer.as_mut() {
+            analyzer.set_resolution(resolution);
+        }
 
         for samples in buffer.iter_samples() {
             let mut it = samples.into_iter();
@@ -333,5 +407,5 @@ impl Vst3Plugin for SpectrumPlugin {
         &[Vst3SubCategory::Fx, Vst3SubCategory::Analyzer];
 }
 
-nih_export_clap!(SpectrumPlugin);
-nih_export_vst3!(SpectrumPlugin);
+nice_export_clap!(SpectrumPlugin);
+nice_export_vst3!(SpectrumPlugin);

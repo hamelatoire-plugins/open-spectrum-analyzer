@@ -1,11 +1,16 @@
-use crate::display::{self, Smoother};
-use crate::{AnalyzerParams, Channel, Shared, View};
-use nih_plug::prelude::*;
-use nih_plug_egui::egui::{
-    self, Align2, Color32, ColorImage, FontId, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke,
+use crate::display::{self, FreqAxis, Smoother};
+use crate::spectrum::ANALYSES_PER_SECOND;
+use crate::{AnalyzerParams, Channel, Resolution, Shared, View};
+use nice_plug::{context::gui::GuiContext, editor::dpi::LogicalSize, prelude::*};
+use egui::{
+    self, Align2, Color32, ColorImage, FontId, Mesh, PointerButton, Pos2, Rect, RichText, Sense,
+    Shape, Stroke,
     TextureHandle, TextureOptions, Vec2,
 };
-use nih_plug_egui::{create_egui_editor, resizable_window::ResizableWindow};
+use nice_plug_egui::{
+    create_egui_editor, resizable_window::ResizableWindow, EguiEditor, EguiEditorState,
+    EguiNiceSettings, NiceEguiApp, RepaintNotifier,
+};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -23,8 +28,15 @@ const METER: Color32 = Color32::from_rgb(90, 200, 120);
 const METER_FALL_DB: f32 = 24.0;
 /// The bottom of the level meters.
 const METER_FLOOR_DB: f32 = -80.0;
-const SONOGRAM_COLUMNS: usize = 512;
-const SONOGRAM_ROWS: usize = 320;
+/// The sonogram's history: columns of time, rows of frequency.
+const SONOGRAM_COLUMNS: usize = 600;
+const SONOGRAM_ROWS: usize = 400;
+/// Room left of the sonogram for the frequency labels or the keyboard.
+const SONOGRAM_MARGIN: f32 = 46.0;
+/// Natural weighting's tilt, which makes pink noise look even.
+const NATURAL_DB_PER_OCTAVE: f32 = 3.0;
+/// Levels in the sonogram history before anything arrives.
+const SILENT_DB: f32 = -200.0;
 const METERS_WIDTH: f32 = 190.0;
 
 /// What the display remembers between frames.
@@ -35,6 +47,8 @@ struct State {
     raw: Vec<f32>,
     bin_hz: f32,
     generation: u64,
+    /// How many analyses the latest copy covers, as the editor can miss some.
+    frames_elapsed: u32,
     paused: bool,
 
     /// One frequency per pixel column of the graph, and the levels there.
@@ -46,10 +60,113 @@ struct State {
     max_db: f32,
     width: f32,
 
-    sonogram_freqs: Vec<f32>,
-    sonogram_row: Vec<f32>,
-    sonogram: ColorImage,
+    sonogram: Sonogram,
     texture: Option<TextureHandle>,
+}
+
+/// The sonogram's history and its picture.
+struct Sonogram {
+    axis: FreqAxis,
+    /// Band edges in Hz, from the top row's upper edge down.
+    edges: Vec<f32>,
+    /// Each row's centre frequency.
+    centers: Vec<f32>,
+    /// The levels of the analyses not yet written to a column, as the louder of each.
+    pending: Vec<f32>,
+    band: Vec<f32>,
+    /// Columns owed to the picture, as a fraction.
+    owed: f32,
+    /// Unweighted level in dB per row and column, row-major, newest column on the right.
+    levels: Vec<f32>,
+    image: ColorImage,
+    /// Range, gain and natural weighting the picture was coloured with.
+    look: (f32, f32, bool),
+    dirty: bool,
+}
+
+impl Sonogram {
+    fn new(axis: FreqAxis) -> Self {
+        let edges: Vec<f32> = (0..=SONOGRAM_ROWS)
+            .map(|row| axis.freq_at(1.0 - row as f32 / SONOGRAM_ROWS as f32))
+            .collect();
+        let centers = (0..SONOGRAM_ROWS)
+            .map(|row| axis.freq_at(1.0 - (row as f32 + 0.5) / SONOGRAM_ROWS as f32))
+            .collect();
+        Self {
+            axis,
+            edges,
+            centers,
+            pending: vec![SILENT_DB; SONOGRAM_ROWS],
+            band: Vec::with_capacity(SONOGRAM_ROWS),
+            owed: 0.0,
+            levels: vec![SILENT_DB; SONOGRAM_ROWS * SONOGRAM_COLUMNS],
+            image: ColorImage::filled([SONOGRAM_COLUMNS, SONOGRAM_ROWS], Color32::BLACK),
+            look: (f32::NAN, 0.0, false),
+            dirty: true,
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new(self.axis);
+    }
+
+    /// What weighting adds to the level of `row`, in dB.
+    fn weight(&self, row: usize, gain: f32, natural: bool) -> f32 {
+        let tilt = if natural {
+            NATURAL_DB_PER_OCTAVE * (self.centers[row] / 1000.0).log2()
+        } else {
+            0.0
+        };
+        gain + tilt
+    }
+
+    fn color(&self, row: usize, db: f32) -> Color32 {
+        let (floor, gain, natural) = self.look;
+        heat(1.0 - ((db + self.weight(row, gain, natural)) / floor).clamp(0.0, 1.0))
+    }
+
+    /// Takes in a new analysis that stands for `frames` analyses, and scrolls by however many
+    /// columns showing `span` seconds across the width asks for. Between columns, each row
+    /// keeps the loudest analysis, so short sounds don't vanish when it scrolls slowly.
+    fn push(&mut self, smoother: &mut Smoother, power: &[f32], bin_hz: f32, frames: u32, span: f32) {
+        smoother.bands(power, bin_hz, &self.edges, &mut self.band);
+        for (pending, &db) in self.pending.iter_mut().zip(&self.band) {
+            *pending = pending.max(db);
+        }
+        self.owed += frames as f32 * SONOGRAM_COLUMNS as f32 / (span * ANALYSES_PER_SECOND);
+        let n = (self.owed.floor() as usize).min(SONOGRAM_COLUMNS);
+        if n == 0 {
+            return;
+        }
+        self.owed -= n as f32;
+        let w = SONOGRAM_COLUMNS;
+        for row in 0..SONOGRAM_ROWS {
+            let line = row * w..(row + 1) * w;
+            self.levels[line.clone()].copy_within(n.., 0);
+            self.image.pixels[line.clone()].copy_within(n.., 0);
+            let db = self.pending[row];
+            let color = self.color(row, db);
+            self.levels[line.end - n..line.end].fill(db);
+            self.image.pixels[line.end - n..line.end].fill(color);
+        }
+        self.pending.fill(SILENT_DB);
+        self.dirty = true;
+    }
+
+    /// Recolours the whole picture when the range, gain or weighting changes.
+    fn set_look(&mut self, look: (f32, f32, bool)) {
+        if look == self.look {
+            return;
+        }
+        self.look = look;
+        for row in 0..SONOGRAM_ROWS {
+            for col in 0..SONOGRAM_COLUMNS {
+                let i = row * SONOGRAM_COLUMNS + col;
+                self.image.pixels[i] = self.color(row, self.levels[i]);
+            }
+        }
+        self.dirty = true;
+    }
 }
 
 impl Default for State {
@@ -60,6 +177,7 @@ impl Default for State {
             raw: Vec::new(),
             bin_hz: 0.0,
             generation: 0,
+            frames_elapsed: 0,
             paused: false,
             freqs: Vec::new(),
             curve: Vec::new(),
@@ -67,11 +185,7 @@ impl Default for State {
             meters_db: [METER_FLOOR_DB; 2],
             max_db: f32::NEG_INFINITY,
             width: 0.0,
-            sonogram_freqs: (0..SONOGRAM_COLUMNS)
-                .map(|i| display::freq_at(i as f32 / (SONOGRAM_COLUMNS - 1) as f32))
-                .collect(),
-            sonogram_row: Vec::new(),
-            sonogram: ColorImage::new([SONOGRAM_COLUMNS, SONOGRAM_ROWS], Color32::BLACK),
+            sonogram: Sonogram::new(FreqAxis::new(0.5)),
             texture: None,
         }
     }
@@ -86,12 +200,15 @@ impl State {
         let Ok(frame) = shared.spectrum.lock() else {
             return false;
         };
-        if frame.generation == self.generation || frame.raw.is_empty() {
+        if frame.generation == self.generation || frame.bins == 0 {
             return false;
         }
+        self.frames_elapsed = frame.generation.saturating_sub(self.generation).clamp(1, 30) as u32;
         self.generation = frame.generation;
-        self.averaged.clone_from(&frame.averaged);
-        self.raw.clone_from(&frame.raw);
+        self.averaged.clear();
+        self.averaged.extend_from_slice(&frame.averaged[..frame.bins]);
+        self.raw.clear();
+        self.raw.extend_from_slice(&frame.raw[..frame.bins]);
         self.bin_hz = frame.bin_hz;
         true
     }
@@ -99,58 +216,111 @@ impl State {
     fn clear(&mut self) {
         self.hold.clear();
         self.max_db = f32::NEG_INFINITY;
-        self.sonogram.pixels.fill(Color32::BLACK);
-        if let Some(texture) = self.texture.as_mut() {
-            texture.set(self.sonogram.clone(), TextureOptions::LINEAR);
-        }
+        self.sonogram.clear();
     }
 }
 
-pub fn create(params: Arc<AnalyzerParams>, shared: Arc<Shared>) -> Option<Box<dyn Editor>> {
-    let egui_state = params.editor_state.clone();
+/// The window's size when it first opens.
+const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(980.0, 460.0);
+const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(720.0, 380.0);
+
+pub type Editor = EguiEditor<AnalyzerEditor>;
+
+pub fn default_state() -> Arc<EguiEditorState> {
+    EguiEditorState::from_size(WINDOW_SIZE, 1.0)
+}
+
+pub fn create(
+    editor_state: Arc<EguiEditorState>,
+    params: Arc<AnalyzerParams>,
+    shared: Arc<Shared>,
+) -> Option<Editor> {
     create_egui_editor(
-        params.editor_state.clone(),
-        State::default(),
-        |ctx, _| {
-            let mut style = (*ctx.style()).clone();
-            style.visuals = egui::Visuals::dark();
-            style.visuals.panel_fill = BACKGROUND;
-            style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.6);
-            ctx.set_style(style);
-        },
-        move |ctx, setter, state| {
-            ctx.request_repaint();
-            let dt = ctx.input(|i| i.stable_dt).min(0.1);
-            let new_frame = state.take_frame(&shared);
-            update_meters(state, &shared, dt);
-
-            ResizableWindow::new("resize")
-                .min_size(Vec2::new(720.0, 380.0))
-                .show(ctx, &egui_state, |ui| {
-                    egui::Frame::default().inner_margin(10.0).show(ui, |ui| {
-                        top_bar(ui, setter, &params, state);
-                        ui.add_space(6.0);
-                        knobs(ui, setter, &params);
-                        ui.add_space(8.0);
-
-                        let full = ui.available_rect_before_wrap();
-                        let meters_rect =
-                            Rect::from_min_max(Pos2::new(full.right() - METERS_WIDTH, full.top()), full.max);
-                        let graph_rect = Rect::from_min_max(
-                            full.min,
-                            Pos2::new(meters_rect.left() - 10.0, full.bottom()),
-                        );
-                        ui.allocate_rect(full, Sense::hover());
-
-                        match params.view.value() {
-                            View::Spectrum => spectrum(ui, graph_rect, &params, state, new_frame),
-                            View::Sonogram => sonogram(ui, graph_rect, &params, state, new_frame),
-                        }
-                        meters(ui, meters_rect, state);
-                    });
-                });
+        editor_state,
+        RepaintNotifier::new(),
+        EguiNiceSettings::new()
+            .with_resize_hint(ResizeHint::resizable().with_min_logical_size(MIN_SIZE)),
+        AnalyzerEditor {
+            params,
+            shared,
+            gui: None,
+            state: State::default(),
         },
     )
+}
+
+pub struct AnalyzerEditor {
+    params: Arc<AnalyzerParams>,
+    shared: Arc<Shared>,
+    /// Only set while the window is open.
+    gui: Option<GuiContext>,
+    state: State,
+}
+
+impl NiceEguiApp for AnalyzerEditor {
+    fn build(
+        &mut self,
+        ctx: egui::Context,
+        gui: GuiContext,
+        _frame: &mut nice_plug_egui::Frame,
+    ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
+        let mut style = (*ctx.global_style()).clone();
+        style.visuals = egui::Visuals::dark();
+        style.visuals.panel_fill = BACKGROUND;
+        style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.6);
+        ctx.set_global_style(style);
+        self.gui = Some(gui);
+        Ok(())
+    }
+
+    fn editor_closed(&mut self) {
+        self.gui = None;
+        // The texture belongs to the closed window's egui context.
+        self.state.texture = None;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        let Some(gui) = self.gui.as_ref() else {
+            return;
+        };
+        let setter = &gui.param_setter();
+        let (params, shared, state) = (&*self.params, &*self.shared, &mut self.state);
+
+        // The display moves all the time, so draw every frame.
+        ui.ctx().request_repaint();
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        let new_frame = state.take_frame(shared);
+        update_meters(state, shared, dt);
+
+        ResizableWindow::new("resize")
+            .min_size(Vec2::new(MIN_SIZE.width, MIN_SIZE.height))
+            .show(ui, |ui| {
+                egui::Frame::default().inner_margin(10.0).show(ui, |ui| {
+                    top_bar(ui, setter, params, state);
+                    ui.add_space(6.0);
+                    knobs(ui, setter, params, params.view.value());
+                    ui.add_space(8.0);
+
+                    let full = ui.available_rect_before_wrap();
+                    let meters_rect =
+                        Rect::from_min_max(Pos2::new(full.right() - METERS_WIDTH, full.top()), full.max);
+                    let graph_rect = Rect::from_min_max(
+                        full.min,
+                        Pos2::new(meters_rect.left() - 10.0, full.bottom()),
+                    );
+                    let graph = ui.allocate_rect(graph_rect, Sense::click());
+                    if graph.clicked_by(PointerButton::Middle) {
+                        state.paused = !state.paused;
+                    }
+
+                    match params.view.value() {
+                        View::Spectrum => spectrum(ui, graph_rect, params, state, new_frame),
+                        View::Sonogram => sonogram(ui, graph_rect, params, state, new_frame),
+                    }
+                    meters(ui, meters_rect, state);
+                });
+            });
+    }
 }
 
 fn update_meters(state: &mut State, shared: &Shared, dt: f32) {
@@ -187,18 +357,33 @@ fn top_bar(ui: &mut egui::Ui, setter: &ParamSetter, params: &AnalyzerParams, sta
             }
         }
         ui.separator();
-        let fill = params.fill.value();
-        if ui.selectable_label(fill, "Fill").clicked() {
-            set(setter, &params.fill, !fill);
-        }
-        let hold = params.hold.value();
-        if ui.selectable_label(hold, "Peak hold").clicked() {
-            set(setter, &params.hold, !hold);
-            state.hold.clear();
+        if view == View::Spectrum {
+            let fill = params.fill.value();
+            if ui.selectable_label(fill, "Fill").clicked() {
+                set(setter, &params.fill, !fill);
+            }
+            let hold = params.hold.value();
+            if ui.selectable_label(hold, "Peak hold").clicked() {
+                set(setter, &params.hold, !hold);
+                state.hold.clear();
+            }
+        } else {
+            let natural = params.natural.value();
+            if ui
+                .selectable_label(natural, "Natural")
+                .on_hover_text(
+                    "Tilts the colours by 3 dB per octave, so pink noise looks even and the highs \
+                     don't outshine what you hear",
+                )
+                .clicked()
+            {
+                set(setter, &params.natural, !natural);
+            }
         }
         ui.separator();
         if ui
             .selectable_label(state.paused, if state.paused { "▶ Resume" } else { "⏸ Pause" })
+            .on_hover_text("Freezes the display. Middle-click the graph to do the same.")
             .clicked()
         {
             state.paused = !state.paused;
@@ -221,21 +406,48 @@ fn top_bar(ui: &mut egui::Ui, setter: &ParamSetter, params: &AnalyzerParams, sta
                     }
                 });
             ui.label(RichText::new("Channel").color(LABEL));
+            ui.add_space(8.0);
+            let resolution = params.resolution.value();
+            egui::ComboBox::from_id_salt("resolution")
+                .selected_text(format!("Res: {}", Resolution::variants()[resolution.to_index()]))
+                .width(96.0)
+                .show_ui(ui, |ui| {
+                    for (i, name) in Resolution::variants().iter().enumerate() {
+                        let option = Resolution::from_index(i);
+                        if ui.selectable_label(option == resolution, *name).clicked() {
+                            set(setter, &params.resolution, option);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "The FFT size. High and Max separate low notes better, but blur fast changes \
+                     and use more CPU.",
+                );
         });
     });
 }
 
-fn knobs(ui: &mut egui::Ui, setter: &ParamSetter, params: &AnalyzerParams) {
+fn knobs(ui: &mut egui::Ui, setter: &ParamSetter, params: &AnalyzerParams, view: View) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 62.0), Sense::hover());
     ui.painter().rect_filled(rect, 6.0, PANEL);
-    let knobs = [
-        (&params.averaging, "AVERAGING"),
-        (&params.smoothing, "SMOOTHING"),
-        (&params.slope, "SLOPE"),
-        (&params.range, "RANGE"),
-    ];
+    let knobs: &[(&FloatParam, &str)] = match view {
+        View::Spectrum => &[
+            (&params.averaging, "AVERAGING"),
+            (&params.smoothing, "SMOOTHING"),
+            (&params.slope, "SLOPE"),
+            (&params.range, "RANGE"),
+            (&params.gain, "GAIN"),
+        ],
+        View::Sonogram => &[
+            (&params.sonogram_span, "TIME"),
+            (&params.sonogram_scale, "SCALE"),
+            (&params.range, "RANGE"),
+            (&params.gain, "GAIN"),
+        ],
+    };
     let cell = rect.width() / knobs.len() as f32;
-    for (i, (param, label)) in knobs.into_iter().enumerate() {
+    for (i, &(param, label)) in knobs.iter().enumerate() {
         let area = Rect::from_min_size(
             Pos2::new(rect.left() + cell * i as f32 + 10.0, rect.top() + 7.0),
             Vec2::new(cell - 20.0, 48.0),
@@ -248,7 +460,7 @@ fn knobs(ui: &mut egui::Ui, setter: &ParamSetter, params: &AnalyzerParams) {
 /// steps), double-click to reset it.
 fn knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str, area: Rect) {
     let knob_rect = Rect::from_min_size(area.min, Vec2::splat(area.height()));
-    let id = ui.id().with(label);
+    let id = ui.scope_id().with(label);
     let response = ui.interact(knob_rect, id, Sense::click_and_drag());
 
     if response.double_clicked() {
@@ -397,6 +609,10 @@ fn spectrum(ui: &mut egui::Ui, rect: Rect, params: &AnalyzerParams, state: &mut 
         params.slope.value(),
         &mut state.curve,
     );
+    let gain = params.gain.value();
+    for db in &mut state.curve {
+        *db += gain;
+    }
     if state.averaged.is_empty() {
         painter.text(
             plot.center(),
@@ -480,33 +696,31 @@ fn spectrum(ui: &mut egui::Ui, rect: Rect, params: &AnalyzerParams, state: &mut 
 fn sonogram(ui: &mut egui::Ui, rect: Rect, params: &AnalyzerParams, state: &mut State, new_frame: bool) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, PANEL);
-    let plot = Rect::from_min_max(rect.min + Vec2::new(8.0, 8.0), rect.max - Vec2::new(8.0, 22.0));
-    let floor = params.range.value();
+    let plot = Rect::from_min_max(
+        rect.min + Vec2::new(SONOGRAM_MARGIN, 8.0),
+        rect.max - Vec2::new(8.0, 22.0),
+    );
+    let span = params.sonogram_span.value();
+    let gain = params.gain.value();
+    let natural = params.natural.value();
 
-    if new_frame {
-        let mut row = std::mem::take(&mut state.sonogram_row);
-        state.smoother.curve(
-            &state.raw,
-            state.bin_hz,
-            &state.sonogram_freqs,
-            params.smoothing.value(),
-            params.slope.value(),
-            &mut row,
-        );
-        // Scroll down a row and put the newest at the top.
-        let w = SONOGRAM_COLUMNS;
-        state.sonogram.pixels.copy_within(0..(SONOGRAM_ROWS - 1) * w, w);
-        for (pixel, &db) in state.sonogram.pixels[..w].iter_mut().zip(&row) {
-            *pixel = heat(1.0 - (db / floor).clamp(0.0, 1.0));
-        }
-        state.sonogram_row = row;
+    // A new scale means new rows, so the history starts over.
+    let axis = FreqAxis::new(params.sonogram_scale.value());
+    if axis != state.sonogram.axis {
+        state.sonogram = Sonogram::new(axis);
     }
+    let sono = &mut state.sonogram;
+    sono.set_look((params.range.value(), gain, natural));
+    if new_frame {
+        sono.push(&mut state.smoother, &state.raw, state.bin_hz, state.frames_elapsed, span);
+    }
+    let dirty = std::mem::take(&mut sono.dirty);
     let texture = state.texture.get_or_insert_with(|| {
         ui.ctx()
-            .load_texture("sonogram", state.sonogram.clone(), TextureOptions::LINEAR)
+            .load_texture("sonogram", sono.image.clone(), TextureOptions::LINEAR)
     });
-    if new_frame {
-        texture.set(state.sonogram.clone(), TextureOptions::LINEAR);
+    if dirty {
+        texture.set(sono.image.clone(), TextureOptions::LINEAR);
     }
     painter.image(
         texture.id(),
@@ -514,17 +728,150 @@ fn sonogram(ui: &mut egui::Ui, rect: Rect, params: &AnalyzerParams, state: &mut 
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
         Color32::WHITE,
     );
-    frequency_grid(&painter.with_clip_rect(rect), plot, rect);
+
+    if axis.is_piano() {
+        keyboard(&painter, plot, &axis);
+    } else {
+        sonogram_freq_grid(&painter, plot, &axis);
+    }
+    time_grid(&painter, plot, span);
 
     if let Some(pointer) = ui.ctx().pointer_hover_pos().filter(|p| plot.contains(*p)) {
-        let freq = display::freq_at((pointer.x - plot.left()) / plot.width());
-        painter.text(
-            pointer + Vec2::new(10.0, -10.0),
-            Align2::LEFT_BOTTOM,
-            format!("{freq:.0} Hz  {}", display::note_name(freq)),
-            FontId::monospace(13.0),
-            Color32::WHITE,
+        let freq = axis.freq_at((plot.bottom() - pointer.y) / plot.height());
+        let ago = (plot.right() - pointer.x) / plot.width() * span;
+        let row = (((pointer.y - plot.top()) / plot.height() * SONOGRAM_ROWS as f32) as usize)
+            .min(SONOGRAM_ROWS - 1);
+        let col = (((pointer.x - plot.left()) / plot.width() * SONOGRAM_COLUMNS as f32) as usize)
+            .min(SONOGRAM_COLUMNS - 1);
+        let raw = sono.levels[row * SONOGRAM_COLUMNS + col];
+        let level = if raw > SILENT_DB {
+            format!("{:.1} dB", raw + sono.weight(row, gain, natural))
+        } else {
+            "-inf".to_owned()
+        };
+        let hz = if freq >= 1000.0 {
+            format!("{:.2} kHz", freq / 1000.0)
+        } else {
+            format!("{freq:.1} Hz")
+        };
+        let crosshair = Stroke::new(1.0_f32, Color32::from_white_alpha(60));
+        painter.line_segment([Pos2::new(plot.left(), pointer.y), Pos2::new(plot.right(), pointer.y)], crosshair);
+        let text = format!("{hz}   {}   {level}   -{ago:.1} s", display::note_name(freq));
+        let (anchor, dx) = if pointer.x > plot.center().x {
+            (Align2::RIGHT_BOTTOM, -10.0)
+        } else {
+            (Align2::LEFT_BOTTOM, 10.0)
+        };
+        let pos = Pos2::new(pointer.x + dx, (pointer.y - 6.0).max(plot.top() + 18.0));
+        let galley = painter.layout_no_wrap(text, FontId::monospace(13.0), Color32::WHITE);
+        let text_rect = anchor.anchor_size(pos, galley.size());
+        painter.rect_filled(text_rect.expand(3.0), 3.0, Color32::from_black_alpha(160));
+        painter.galley(text_rect.min, galley, Color32::WHITE);
+    }
+}
+
+/// Frequency labels down the left of the sonogram, skipping any that would crowd the last.
+fn sonogram_freq_grid(painter: &egui::Painter, plot: Rect, axis: &FreqAxis) {
+    let mut last_y = f32::INFINITY;
+    for freq in [
+        20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 3000.0, 5000.0, 7000.0, 10_000.0, 15_000.0,
+        20_000.0,
+    ] {
+        let t = axis.position_of(freq);
+        if !(-0.001..=1.001).contains(&t) {
+            continue;
+        }
+        let y = plot.bottom() - t * plot.height();
+        if last_y - y < 16.0 {
+            continue;
+        }
+        last_y = y;
+        painter.line_segment(
+            [Pos2::new(plot.left() - 4.0, y), Pos2::new(plot.right(), y)],
+            Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
         );
+        let text = if freq >= 1000.0 { format!("{}k", freq / 1000.0) } else { format!("{freq}") };
+        painter.text(
+            Pos2::new(plot.left() - 6.0, y.clamp(plot.top() + 6.0, plot.bottom() - 6.0)),
+            Align2::RIGHT_CENTER,
+            text,
+            FontId::proportional(12.0),
+            LABEL,
+        );
+    }
+}
+
+/// A piano keyboard down the left of the sonogram, A0 to C8, with a faint line across the graph
+/// below each C. A note's fundamental is usually the lowest of a stack of lines; the ones above
+/// it are its harmonics.
+fn keyboard(painter: &egui::Painter, plot: Rect, axis: &FreqAxis) {
+    let keys = Rect::from_min_max(
+        Pos2::new(plot.left() - SONOGRAM_MARGIN + 6.0, plot.top()),
+        Pos2::new(plot.left() - 2.0, plot.bottom()),
+    );
+    let y_of = |note: f32| plot.bottom() - axis.position_of(display::freq_of_midi(note)) * plot.height();
+    painter.rect_filled(keys, 0.0, Color32::from_gray(225));
+    for note in 21..=108 {
+        if display::is_black_key(note) {
+            continue;
+        }
+        // White keys share the room of the black keys beside them.
+        let below = if display::is_black_key(note - 1) { 1.0 } else { 0.5 };
+        let above = if display::is_black_key(note + 1) { 1.0 } else { 0.5 };
+        let bottom = y_of(note as f32 - below).min(keys.bottom());
+        let top = y_of(note as f32 + above).max(keys.top());
+        painter.line_segment(
+            [Pos2::new(keys.left(), bottom), Pos2::new(keys.right(), bottom)],
+            Stroke::new(1.0_f32, Color32::from_gray(150)),
+        );
+        if note % 12 == 0 {
+            painter.text(
+                Pos2::new(keys.right() - 2.0, (top + bottom) / 2.0),
+                Align2::RIGHT_CENTER,
+                format!("C{}", note / 12 - 1),
+                FontId::proportional(9.0),
+                Color32::from_gray(60),
+            );
+            painter.line_segment(
+                [Pos2::new(plot.left(), bottom), Pos2::new(plot.right(), bottom)],
+                Stroke::new(1.0_f32, Color32::from_white_alpha(30)),
+            );
+        }
+    }
+    for note in 21..=108 {
+        if !display::is_black_key(note) {
+            continue;
+        }
+        let key = Rect::from_min_max(
+            Pos2::new(keys.left(), y_of(note as f32 + 0.5)),
+            Pos2::new(keys.left() + keys.width() * 0.6, y_of(note as f32 - 0.5)),
+        );
+        painter.rect_filled(key, 1.0, Color32::from_gray(30));
+    }
+}
+
+/// Seconds-ago marks along the bottom of the sonogram.
+fn time_grid(painter: &egui::Painter, plot: Rect, span: f32) {
+    let step = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0]
+        .into_iter()
+        .find(|step| span / step <= 8.0)
+        .unwrap_or(30.0);
+    let mut ago = 0.0;
+    while ago <= span + 1e-3 {
+        let x = plot.right() - ago / span * plot.width();
+        painter.line_segment(
+            [Pos2::new(x, plot.bottom()), Pos2::new(x, plot.bottom() + 4.0)],
+            Stroke::new(1.0_f32, LABEL),
+        );
+        let (text, anchor) = if ago == 0.0 {
+            ("now".to_owned(), Align2::RIGHT_TOP)
+        } else {
+            (format!("-{ago}s"), Align2::CENTER_TOP)
+        };
+        if x - plot.left() > 14.0 || ago == 0.0 {
+            painter.text(Pos2::new(x, plot.bottom() + 5.0), anchor, text, FontId::proportional(12.0), LABEL);
+        }
+        ago += step;
     }
 }
 
@@ -599,7 +946,7 @@ fn meters(ui: &mut egui::Ui, rect: Rect, state: &mut State) {
         "-inf".to_owned()
     };
     let max_rect = Rect::from_center_size(Pos2::new(level_area.center().x, inner.bottom() - 10.0), Vec2::new(70.0, 20.0));
-    let max_response = ui.interact(max_rect, ui.id().with("max"), Sense::click());
+    let max_response = ui.interact(max_rect, ui.scope_id().with("max"), Sense::click());
     painter.text(
         max_rect.center(),
         Align2::CENTER_CENTER,
