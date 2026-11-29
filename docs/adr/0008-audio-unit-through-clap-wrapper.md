@@ -4,7 +4,7 @@ status: accepted (built)
 
 # The Audio Unit is the CLAP wrapped by clap-wrapper
 
-Logic and GarageBand only load Audio Units, and nih-plug doesn't build them. On macOS, CI wraps the CLAP as an AUv2 `.component` with [clap-wrapper](https://github.com/free-audio/clap-wrapper), pinned to v0.18.0 like the tuner, and embeds the CLAP inside it so the AU needs nothing else installed. `au/CMakeLists.txt` holds the AU's identity: an effect (`aufx`) with manufacturer code `Hmlt` and subtype `Spct`. CI runs Apple's `auval` on every macOS build.
+Logic and GarageBand only load Audio Units, and nice-plug doesn't build them. On macOS, CI wraps the CLAP as an AUv2 `.component` with [clap-wrapper](https://github.com/free-audio/clap-wrapper), pinned to v0.18.0 like the tuner, and embeds the CLAP inside it so the AU needs nothing else installed. `au/CMakeLists.txt` holds the AU's identity: an effect (`aufx`) with manufacturer code `Hmlt` and subtype `Spct`. CI runs Apple's `auval` on every macOS build.
 
 ## Considered Options
 

@@ -1,5 +1,5 @@
 ---
-status: accepted (built)
+status: accepted (built); the framework is superseded by ADR 0010
 ---
 
 # Rust and nih-plug for the plugin

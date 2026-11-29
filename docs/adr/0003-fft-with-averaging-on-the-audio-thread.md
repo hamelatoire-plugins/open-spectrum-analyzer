@@ -16,5 +16,6 @@ Everything that only changes how the spectrum looks happens in the editor: the l
 
 ## Consequences
 
+- ADR 0009 adds larger FFT sizes to choose from, allocated up front beside this one.
 - The sonogram shows the raw spectrum of each frame, so it stays sharp in time whatever the averaging.
 - Smoothing averages power over a band, so a single tone's peak drops as smoothing widens. That's expected: the curve shows energy per band.
