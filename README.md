@@ -72,7 +72,7 @@ interface, such as `--sample-rate 44100 --period-size 1024`.
 ### Installing on Windows with the wizard
 
 Download `open-spectrum-analyzer-<version>-windows-setup.exe` from the
-[latest release](https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest) and run
+[latest release](https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest) and run
 it. It asks for administrator rights, then has a checkbox for each format: VST3 goes to
 `C:\Program Files\Common Files\VST3` and CLAP to `C:\Program Files\Common Files\CLAP`. Run it
 again to update. The installer isn't signed, so SmartScreen may warn about it. Choose
@@ -100,7 +100,7 @@ shape the curve as expected.
 
 ## Releases
 
-To publish a [release](https://github.com/Hamelatoire/open-spectrum-analyzer/releases), add a
+To publish a [release](https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases), add a
 label to the pull request before merging it:
 
 | Label           | Example         |
