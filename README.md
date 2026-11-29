@@ -1,0 +1,124 @@
+# Open Spectrum Analyzer
+
+A real-time spectrum analyzer plugin, in VST3 and CLAP formats (plus Audio Unit on macOS),
+written in Rust with [nih-plug](https://github.com/robbert-vdh/nih-plug) and egui.
+
+<img src="docs/screenshots/plugin-analyzer.png" alt="The analyzer showing a bass-heavy spectrum, with input meters and stereo width" width="720">
+
+- A filled spectrum curve from 20 Hz to 20 kHz on a log scale, or a scrolling sonogram.
+- **Averaging** from 0 to 5000 ms, to follow transients or read the long-term balance.
+- **Smoothing** from off to a full octave.
+- **Slope** of up to ±6 dB per octave around 1 kHz (4.5 dB makes pink noise look flat), and an
+  adjustable **range** for the bottom of the scale.
+- Analyze mid (L+R), side (L−R), left or right.
+- Peak hold, pause and a readout of the frequency, nearest note and level under the mouse.
+- Peak meters for both channels with the highest level so far, and a stereo width meter from
+  mono through 100% (unrelated channels) to inverted.
+- Drag the corner to resize the window. Drag a knob up or down to turn it, hold Shift for fine
+  steps, and double-click to reset it.
+- Passes audio through untouched.
+
+## How it works
+
+`src/spectrum.rs` keeps the last ~170 ms of audio (8192 samples at 48 kHz) and takes a
+Hann-windowed FFT of it 60 times a second, scaled so a full-scale sine reads 0 dB. It averages
+each spectrum into the previous ones with the Averaging time. `src/display.rs` maps the
+spectrum onto the screen: log frequency, fractional-octave smoothing and slope.
+`src/editor.rs` draws the graph, sonogram, knobs and meters. Measuring only happens while the
+plugin window is open, and every buffer is allocated before playback starts, so the audio
+thread never allocates.
+
+Decisions behind the design, and the alternatives that were turned down, are recorded in
+[`docs/adr/`](docs/adr). Check there before changing how something works. An ADR marked
+`proposed` isn't built on `main` yet.
+
+## Building
+
+```sh
+cargo xtask bundle spectrum_analyzer --release
+```
+
+This writes `target/bundled/SpectrumAnalyzer.vst3` and `SpectrumAnalyzer.clap`. On Windows, copy them to
+`C:\Program Files\Common Files\VST3` and `C:\Program Files\Common Files\CLAP`, or use the
+installer below.
+
+Every push to `main` and every pull request is built for Windows, Linux and macOS (universal:
+Apple Silicon and Intel) by `.github/workflows/build.yml`. The bundles are attached to each run
+as artifacts. A pull request that only changes the website or documentation (`site/`, `docs/`,
+`.claude/`, `.github/workflows/pages.yml` or any `.md` file) skips the build steps, so its
+required checks pass at once.
+
+The macOS build also has `SpectrumAnalyzer.component`, an Audio Unit for Logic,
+GarageBand and other hosts that only load Audio Units. It's the CLAP wrapped with
+[clap-wrapper](https://github.com/free-audio/clap-wrapper), with the CLAP inside it, so it works
+on its own. To build it on a Mac, run `./au/build.sh` after
+`cargo xtask bundle-universal spectrum_analyzer --release`. CI checks it with Apple's `auval`.
+
+The macOS builds aren't signed, so macOS blocks them at first. After copying them to
+`~/Library/Audio/Plug-Ins/VST3`, `~/Library/Audio/Plug-Ins/CLAP` and
+`~/Library/Audio/Plug-Ins/Components`, clear the quarantine flag with
+`xattr -dr com.apple.quarantine` on each bundle.
+
+There's also a standalone app:
+
+```sh
+cargo run --release --bin spectrum-analyzer-standalone -- --input-device ""
+```
+
+An empty `--input-device` lists the available inputs. Pass one of the names to analyze it. If
+WASAPI complains about the buffer size, pass `--sample-rate` and `--period-size` to match the
+interface, such as `--sample-rate 44100 --period-size 1024`.
+
+### Installing on Windows with the wizard
+
+Download `open-spectrum-analyzer-<version>-windows-setup.exe` from the
+[latest release](https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest) and run
+it. It asks for administrator rights, then has a checkbox for each format: VST3 goes to
+`C:\Program Files\Common Files\VST3` and CLAP to `C:\Program Files\Common Files\CLAP`. Run it
+again to update. The installer isn't signed, so SmartScreen may warn about it. Choose
+"More info", then "Run anyway".
+
+To build the installer yourself, install [Inno Setup](https://jrsoftware.org/isinfo.php) 6,
+bundle the plugin, then run `installer/windows/build.ps1`:
+
+```powershell
+cargo xtask bundle spectrum_analyzer --release
+./installer/windows/build.ps1
+```
+
+It writes the installer to `target/installer/`.
+
+## Tests
+
+```sh
+cargo test --lib
+```
+
+The tests feed synthetic sines to the analyzer and check where the peak lands and its level to
+within 0.1 dB, that averaging rises slower than the raw spectrum, and that smoothing and slope
+shape the curve as expected.
+
+## Releases
+
+To publish a [release](https://github.com/Hamelatoire/open-spectrum-analyzer/releases), add a
+label to the pull request before merging it:
+
+| Label           | Example         |
+| --------------- | --------------- |
+| `release:patch` | 0.1.4 → 0.1.5   |
+| `release:minor` | 0.1.4 → 0.2.0   |
+| `release:major` | 0.1.4 → 1.0.0   |
+
+A merge without one of these labels publishes nothing. The release has the VST3 and CLAP
+bundles for Windows, Linux and macOS attached, the Audio Unit in the macOS zip, and the Windows
+installer. To publish a specific version, push a tag such as `v0.2.0`. See
+[ADR 0006](docs/adr/0006-release-label-on-the-pull-request.md).
+
+After a release, run `/update-website` in Claude Code. The skill in
+`.claude/skills/update-website/` compares the site in `site/` with what the release contains,
+then opens a pull request for whatever is out of date.
+
+## Licence
+
+GPL-3.0-or-later; see `COPYING`. nih-plug's VST3 bindings are GPLv3, so a VST3 build has to be
+GPL-compatible.
