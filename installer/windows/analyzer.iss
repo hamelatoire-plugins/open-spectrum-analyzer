@@ -18,8 +18,8 @@ AppId={{591BD9C8-2E46-484E-BD1F-F9A9774A8235}
 AppName=Open Spectrum Analyzer
 AppVersion={#AppVersion}
 AppPublisher=hamelatoire
-AppPublisherURL=https://github.com/Hamelatoire/open-spectrum-analyzer
-AppSupportURL=https://github.com/Hamelatoire/open-spectrum-analyzer/issues
+AppPublisherURL=https://github.com/hamelatoire-plugins/open-spectrum-analyzer
+AppSupportURL=https://github.com/hamelatoire-plugins/open-spectrum-analyzer/issues
 VersionInfoVersion={#AppVersion}
 ; The plugins go to the shared VST3 and CLAP folders. This folder only holds the uninstaller
 ; and the licence.
