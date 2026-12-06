@@ -5,4 +5,4 @@ edition = "2021"
 publish = false
 
 [dependencies]
-nih_plug_xtask = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
+nice-plug-xtask = { git = "https://codeberg.org/RustAudio/nice-plug.git", rev = "93940e8d43c13c909510db089235f3045b02b6a4" }

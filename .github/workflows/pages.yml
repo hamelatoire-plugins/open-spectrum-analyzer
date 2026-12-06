@@ -1,7 +1,7 @@
 name: Pages
 
-# Publishes site/ to GitHub Pages. The screenshot is copied in from docs/screenshots so it
-# isn't stored twice.
+# Publishes site/ to GitHub Pages. The screenshots are copied in from docs/screenshots so they
+# aren't stored twice.
 on:
   push:
     branches: [main]
@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir -p _site/screenshots
           cp -r site/. _site/
-          cp docs/screenshots/plugin-analyzer.png _site/screenshots/
+          cp docs/screenshots/plugin-analyzer.png docs/screenshots/plugin-sonogram-piano.png _site/screenshots/
 
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -4,7 +4,7 @@ status: accepted (built)
 
 # The spectrum is measured on the audio thread and handed over with `try_lock`
 
-We measure on the audio thread, as the tuner does, because each measurement is one FFT of 8192 samples, and doing it in place avoids a worker thread. It stays real-time safe because the analyzer allocates everything when the sample rate is set, and nih-plug's `assert_process_allocs` fails debug builds that allocate during `process`. The plugin only measures while its window is open.
+We measure on the audio thread, as the tuner does, because each measurement is one FFT of 8192 samples, and doing it in place avoids a worker thread. It stays real-time safe because the analyzer allocates everything when the sample rate is set, and nice-plug's `assert_process_allocs` fails debug builds that allocate during `process`. The plugin only measures while its window is open.
 
 The audio thread hands each new spectrum to the editor through a `Mutex` that it only ever `try_lock`s. If the editor is copying the previous frame at that moment, the audio thread skips this one, and the editor gets the next one 16 ms later. Levels and the stereo correlation go through atomics.
 

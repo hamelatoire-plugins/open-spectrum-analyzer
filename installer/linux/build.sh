@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux packages from the bundles in target/bundled, so run
-# `cargo xtask bundle spectrum_analyzer --release` first. Writes into target/installer (ADR 0011):
+# `cargo xtask bundle spectrum_analyzer --release` first. Writes into target/installer (ADR 0012):
 #
 #   open-spectrum-analyzer-<version>-linux-amd64.deb          Debian and Ubuntu (dpkg-deb)
 #   open-spectrum-analyzer-<version>-linux-x86_64.rpm         Fedora (rpmbuild)
@@ -53,7 +53,7 @@ cp -a "$bundled/$name.vst3" "$stage/usr/lib/vst3/$name.vst3"
 cp -a "$bundled/$name.clap" "$stage/usr/lib/clap/$name.clap"
 cp "$root/COPYING" "$stage/usr/share/licenses/$repo/COPYING"
 
-# Runtime libraries the editor links against, by each distribution's package name (ADR 0011).
+# Runtime libraries the editor links against, by each distribution's package name (ADR 0012).
 deb_depends='libasound2, libgl1, libx11-xcb1, libxcb1, libxkbcommon0, libxcursor1'
 rpm_requires='alsa-lib, mesa-libGL, libX11-xcb, libxcb, libxkbcommon, libXcursor'
 arch_depends="'alsa-lib' 'libglvnd' 'libxcb' 'libxkbcommon' 'libxcursor' 'libx11'"

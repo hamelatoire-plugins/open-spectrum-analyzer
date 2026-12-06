@@ -14,9 +14,10 @@
   <header class="wrap top">
     <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Open Spectrum Analyzer</a>
     <nav>
+      <a class="hub" href="https://hamelatoire-plugins.github.io/">&larr; All plugins</a>
       <a href="#features">Features</a>
       <a href="#download">Download</a>
-      <a href="https://github.com/Hamelatoire/open-spectrum-analyzer">GitHub</a>
+      <a href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer">GitHub</a>
     </nav>
   </header>
 
@@ -38,7 +39,7 @@
         </ul>
         <div class="actions">
           <a class="button primary" href="#download">Download</a>
-          <a class="button" href="https://github.com/Hamelatoire/open-spectrum-analyzer">Source on GitHub</a>
+          <a class="button" href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer">Source on GitHub</a>
         </div>
       </div>
       <figure class="shot">
@@ -55,8 +56,23 @@
         <div class="grid">
           <div class="card">
             <h3>Spectrum and sonogram</h3>
-            <p>A filled curve from 20&nbsp;Hz to 20&nbsp;kHz, or a sonogram that scrolls the
-              spectrum over time as a heat map.</p>
+            <p>A filled curve from 20&nbsp;Hz to 20&nbsp;kHz, or a sonogram that scrolls right
+              to left, with 2 to 60 seconds across the window.</p>
+          </div>
+          <div class="card">
+            <h3>Piano scale</h3>
+            <p>Sweep the sonogram's frequency axis from linear through log to stretched lows,
+              ending on a piano keyboard for reading notes and their harmonics.</p>
+          </div>
+          <div class="card">
+            <h3>Natural colours</h3>
+            <p>Tilt the sonogram's colours by 3&nbsp;dB per octave, so pink noise looks even and
+              the highs don't outshine what you hear.</p>
+          </div>
+          <div class="card">
+            <h3>Resolution</h3>
+            <p>Normal, High or Max, with FFTs two and four times larger to separate low notes,
+              at the cost of CPU and timing detail.</p>
           </div>
           <div class="card">
             <h3>Averaging and smoothing</h3>
@@ -64,14 +80,14 @@
               from off up to a full octave.</p>
           </div>
           <div class="card">
-            <h3>Slope and range</h3>
+            <h3>Slope, range and gain</h3>
             <p>Tilt the curve by up to 6&nbsp;dB per octave (4.5 makes pink noise look flat),
-              and set how far down the scale reaches.</p>
+              set how far down the scale reaches, and add up to &plusmn;24&nbsp;dB of display gain.</p>
           </div>
           <div class="card">
             <h3>Peak hold and readout</h3>
-            <p>Keep the highest level at each frequency, and hover the graph to read the
-              frequency, nearest note and level.</p>
+            <p>Keep the highest level at each frequency, pause with a middle-click, and hover
+              to read the frequency, nearest note and level, or how long ago in the sonogram.</p>
           </div>
           <div class="card">
             <h3>Levels and width</h3>
@@ -83,6 +99,11 @@
             <p>Licensed GPL-3.0-or-later. Read it, build it, change it.</p>
           </div>
         </div>
+        <figure class="shot wide">
+          <img src="screenshots/plugin-sonogram-piano.png" width="1472" height="692" loading="lazy"
+               alt="The sonogram on its piano scale, showing a sequence of notes and their harmonics against a keyboard">
+          <figcaption>The sonogram on its piano scale, with each note and its harmonics against the keys</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -111,7 +132,7 @@
       <div class="wrap">
         <h2>Download</h2>
         <p class="sub">Every download comes from the
-          <a href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest">latest release on GitHub</a>.</p>
+          <a href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest">latest release on GitHub</a>.</p>
 
         <!--
           Each link with data-asset points at releases/latest/download/<asset>, so it works with
@@ -127,12 +148,12 @@
             <ul class="files">
               <li>
                 <a data-asset-pattern="-windows-setup\.exe$" data-fallback
-                   href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest">
+                   href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest">
                   <strong>Installer</strong><span>Installs the VST3 and CLAP plugins</span></a>
               </li>
               <li>
                 <a data-asset="open-spectrum-analyzer-plugins-windows.zip"
-                   href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-windows.zip">
+                   href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-windows.zip">
                   <strong>VST3 and CLAP</strong><span>open-spectrum-analyzer-plugins-windows.zip</span></a>
               </li>
             </ul>
@@ -141,8 +162,13 @@
             <h3>macOS <small>Apple Silicon and Intel</small></h3>
             <ul class="files">
               <li>
+                <a data-asset-pattern="-macos\.pkg$"
+                   href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest">
+                  <strong>Installer</strong><span>Installs the VST3, CLAP and Audio Unit plugins</span></a>
+              </li>
+              <li>
                 <a data-asset="open-spectrum-analyzer-plugins-macos-universal.zip"
-                   href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-macos-universal.zip">
+                   href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-macos-universal.zip">
                   <strong>VST3, CLAP and Audio Unit</strong><span>open-spectrum-analyzer-plugins-macos-universal.zip</span></a>
               </li>
             </ul>
@@ -152,7 +178,7 @@
             <ul class="files">
               <li>
                 <a data-asset="open-spectrum-analyzer-plugins-linux.zip"
-                   href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-linux.zip">
+                   href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest/download/open-spectrum-analyzer-plugins-linux.zip">
                   <strong>VST3 and CLAP</strong><span>open-spectrum-analyzer-plugins-linux.zip</span></a>
               </li>
             </ul>
@@ -160,11 +186,11 @@
         </div>
 
         <p class="release-note" id="release-note">Can't find your file? See
-          <a href="https://github.com/Hamelatoire/open-spectrum-analyzer/releases">all releases</a>.</p>
+          <a href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases">all releases</a>.</p>
 
         <div class="install">
           <h3>Installing the plugins</h3>
-          <p>On Windows, the installer puts the plugins in the right folders for you. Otherwise,
+          <p>On Windows and macOS, the installers put the plugins in the right folders for you. Otherwise,
             unzip and copy the <code>.vst3</code> and <code>.clap</code> bundles into your plugin
             folders, then rescan plugins in your DAW. On macOS, the Audio Unit
             (<code>.component</code>) goes in <code>~/Library/Audio/Plug-Ins/Components</code>.</p>
@@ -178,9 +204,12 @@
               <tr><td>Linux</td><td><code>~/.vst3</code></td><td><code>~/.clap</code></td></tr>
             </tbody>
           </table>
-          <p>The macOS builds aren't signed, so macOS blocks them at first. After copying them,
+          <p>The macOS zips aren't signed, so macOS blocks them at first. After copying them,
             clear the quarantine flag with <code>xattr -dr com.apple.quarantine</code> on each
             bundle.</p>
+          <p>The macOS installer isn't signed yet either. On macOS 15 and later, open it once,
+            then choose Open Anyway under System Settings → Privacy &amp; Security. On earlier
+            versions, Control-click it and choose Open.</p>
         </div>
       </div>
     </section>
@@ -189,9 +218,10 @@
   <footer>
     <div class="wrap">
       Open Spectrum Analyzer is free software under the
-      <a href="https://github.com/Hamelatoire/open-spectrum-analyzer/blob/main/COPYING">GPL-3.0-or-later</a>.
+      <a href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer/blob/main/COPYING">GPL-3.0-or-later</a>.
       Source, issues and build instructions are on
-      <a href="https://github.com/Hamelatoire/open-spectrum-analyzer">GitHub</a>.
+      <a href="https://github.com/hamelatoire-plugins/open-spectrum-analyzer">GitHub</a>.
+      It's one of the free <a href="https://hamelatoire-plugins.github.io/">Hamelatoire audio plugins</a>.
       VST is a trademark of Steinberg Media Technologies GmbH.
     </div>
   </footer>

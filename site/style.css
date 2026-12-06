@@ -168,6 +168,15 @@ code {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
 }
 
+/* A full-width screenshot under a section's cards. */
+.shot.wide {
+  margin-top: 32px;
+}
+
+.shot.wide img {
+  max-width: 100%;
+}
+
 .shot figcaption {
   color: var(--dim);
   font-size: 0.85rem;
@@ -324,7 +333,8 @@ footer a {
     grid-template-columns: 1fr;
   }
 
-  .top nav a:not(:last-child) {
+  /* Keep the way back to the hub, and GitHub; hide the in-page links. */
+  .top nav a:not(:last-child):not(.hub) {
     display: none;
   }
 
