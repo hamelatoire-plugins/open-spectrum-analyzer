@@ -101,6 +101,28 @@ cargo xtask bundle spectrum_analyzer --release
 
 It writes the installer to `target/installer/`.
 
+### Installing on Linux with a package
+
+Each release has a package for each distribution family, from the
+[latest release](https://github.com/hamelatoire-plugins/open-spectrum-analyzer/releases/latest):
+
+- Debian and Ubuntu: `open-spectrum-analyzer-<version>-linux-amd64.deb`, with `sudo apt install ./<file>`
+- Fedora: `open-spectrum-analyzer-<version>-linux-x86_64.rpm`, with `sudo dnf install ./<file>`
+- Arch: `open-spectrum-analyzer-<version>-linux-x86_64.pkg.tar.zst`, with `sudo pacman -U ./<file>`
+
+The plugins go to `/usr/lib/vst3/SpectrumAnalyzer.vst3` and `/usr/lib/clap/SpectrumAnalyzer.clap`, where
+hosts look by default. Installing needs root. Remove the plugin with the same package manager:
+`sudo apt remove open-spectrum-analyzer`, `sudo dnf remove open-spectrum-analyzer` or
+`sudo pacman -R open-spectrum-analyzer`.
+
+Without root, copy the bundles into `~/.vst3` and `~/.clap` from the zip instead. Then your host
+may list the plugin twice if the package is installed too.
+
+To build the packages yourself, bundle the plugin, then run `./installer/linux/build.sh`. It
+builds whichever of `dpkg-deb`, `rpmbuild` and `makepkg` is installed, and writes to
+`target/installer/`. Run `makepkg` as a normal user. See
+[ADR 0012](docs/adr/0012-linux-packages.md).
+
 ### Installing on macOS with the installer
 
 Download `open-spectrum-analyzer-<version>-macos.pkg` from the
@@ -153,9 +175,9 @@ label to the pull request before merging it:
 | `release:major` | 0.1.4 → 1.0.0   |
 
 A merge without one of these labels publishes nothing. The release has the VST3 and CLAP
-bundles for Windows, Linux and macOS attached, the Audio Unit in the macOS zip, and the Windows and macOS
-installers. To publish a specific version, push a tag such as `v0.2.0`. See
-[ADR 0006](docs/adr/0006-release-label-on-the-pull-request.md).
+bundles for Windows, Linux and macOS attached, the Audio Unit in the macOS zip, the Windows and macOS
+installers, and the Linux packages (.deb, .rpm and Arch). To publish a specific version, push a tag
+such as `v0.2.0`. See [ADR 0006](docs/adr/0006-release-label-on-the-pull-request.md).
 
 After a release, run `/update-website` in Claude Code. The skill in
 `.claude/skills/update-website/` compares the site in `site/` with what the release contains,
